@@ -70,7 +70,7 @@ jobs:
             echo "synced=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Verify and Set RestrictMcDownload = False
+      - name: Verify and Unlock MC Download (HasDeveloperKey = True)
         shell: pwsh
         run: |
           $secretFile = "Plain Craft Launcher 2\Modules\ModSecret.vb"
@@ -81,21 +81,33 @@ jobs:
 
           $content = Get-Content $secretFile -Raw
 
-          if ($content -match 'Public\s+Const\s+RestrictMcDownload\s+As\s+Boolean\s*=\s*(True|False)') {
+          # 上游 2.99.1.0 起用 HasDeveloperKey（False = 限制下载），旧版本用 RestrictMcDownload（True = 限制下载）
+          # 两种写法都支持，哪个存在就改哪个
+          if ($content -match 'Public\s+Const\s+HasDeveloperKey\s+As\s+Boolean\s*=\s*(True|False)') {
+            $flagName = 'HasDeveloperKey'
+            if ($Matches[1] -eq 'False') {
+              Write-Host "Found HasDeveloperKey = False, modifying to True..."
+              $content = $content -replace 'Public\s+Const\s+HasDeveloperKey\s+As\s+Boolean\s*=\s*False', 'Public Const HasDeveloperKey As Boolean = True'
+            } else {
+              Write-Host "HasDeveloperKey is already True."
+            }
+          } elseif ($content -match 'Public\s+Const\s+RestrictMcDownload\s+As\s+Boolean\s*=\s*(True|False)') {
+            $flagName = 'RestrictMcDownload'
             if ($Matches[1] -eq 'True') {
               Write-Host "Found RestrictMcDownload = True, modifying to False..."
               $content = $content -replace 'Public\s+Const\s+RestrictMcDownload\s+As\s+Boolean\s*=\s*True', 'Public Const RestrictMcDownload As Boolean = False'
             } else {
               Write-Host "RestrictMcDownload is already False."
             }
-            $content = $content -replace 'Public\s+OAuthClientId\s+As\s+String\s*=\s*If\(Environment\.GetEnvironmentVariable\("PCL_MS_CLIENT_ID"\),\s*""\)', 'Public OAuthClientId As String = If(Environment.GetEnvironmentVariable("PCL_MS_CLIENT_ID"), "0ad61f75-d686-4c70-af9a-536a6d798bfc")'
-            [System.IO.File]::WriteAllText((Resolve-Path $secretFile), $content, [System.Text.Encoding]::UTF8)
           } else {
-            Write-Error "在 ModSecret.vb 中未找到 Public Const RestrictMcDownload As Boolean 参数定义，无法通过该参数解除限制！"
+            Write-Error "在 ModSecret.vb 中既没有 HasDeveloperKey 也没有 RestrictMcDownload 参数定义，无法通过该参数解除限制！"
             exit 1
           }
 
-          # 检查各核心功能模块是否依然受 RestrictMcDownload 参数控制，确认修改该参数能有效解除限制
+          $content = $content -replace 'Public\s+OAuthClientId\s+As\s+String\s*=\s*If\(Environment\.GetEnvironmentVariable\("PCL_MS_CLIENT_ID"\),\s*""\)', 'Public OAuthClientId As String = If(Environment.GetEnvironmentVariable("PCL_MS_CLIENT_ID"), "0ad61f75-d686-4c70-af9a-536a6d798bfc")'
+          [System.IO.File]::WriteAllText((Resolve-Path $secretFile), $content, [System.Text.Encoding]::UTF8)
+
+          # 检查各核心功能模块是否依然受该参数控制，确认修改该参数能有效解除限制
           $expectedReferences = @(
             @{ Path = "Plain Craft Launcher 2\Pages\PageDownload\PageDownloadInstall.xaml.vb"; Desc = "MC本体下载页面 (PageDownloadInstall)" },
             @{ Path = "Plain Craft Launcher 2\Modules\Minecraft\ModModpack.vb"; Desc = "整合包安装模块 (ModModpack)" },
@@ -109,30 +121,31 @@ jobs:
               exit 1
             }
             $fileContent = Get-Content $item.Path -Raw
-            if ($fileContent -notmatch 'RestrictMcDownload') {
-              Write-Error "$($item.Desc) ($($item.Path)) 中不再使用 RestrictMcDownload 参数，仅修改该参数已无法解除限制！"
+            if ($fileContent -notmatch $flagName) {
+              Write-Error "$($item.Desc) ($($item.Path)) 中不再使用 $flagName 参数，仅修改该参数已无法解除限制！"
               exit 1
             }
           }
 
-          # 检查是否有绕过 RestrictMcDownload 硬编码抛出限制提示的情况
+          # 检查是否有绕过该参数、硬编码抛出限制提示的情况
+          # 旧提示为「暂时不再提供 MC 下载功能」，2.99.1.0 起为「PCL 不再提供 MC 下载功能」，这里两种都能匹配
           $allVbFiles = Get-ChildItem -Path "Plain Craft Launcher 2" -Filter "*.vb" -Recurse
           foreach ($file in $allVbFiles) {
             if ($file.Name -eq "FormMain.xaml.vb") { continue }
             $lines = Get-Content $file.FullName
             for ($i = 0; $i -lt $lines.Count; $i++) {
-              if ($lines[$i] -match "暂时不再提供 MC 下载功能") {
+              if ($lines[$i] -match "不再提供 MC 下载功能") {
                 $contextStart = [Math]::Max(0, $i - 3)
                 $context = ($lines[$contextStart..$i] -join "`n")
-                if ($context -notmatch "RestrictMcDownload") {
-                  Write-Error "检测到 $($file.FullName) 第 $($i+1) 行存在不依赖 RestrictMcDownload 的下载限制逻辑，该参数已无法完全解除限制！"
+                if ($context -notmatch $flagName) {
+                  Write-Error "检测到 $($file.FullName) 第 $($i+1) 行存在不依赖 $flagName 的下载限制逻辑，该参数已无法完全解除限制！"
                   exit 1
                 }
               }
             }
           }
 
-          Write-Host "验证通过：修改 RestrictMcDownload = False 可有效解除 MC 下载限制。"
+          Write-Host "验证通过：修改 $flagName 可有效解除 MC 下载限制。"
 
       - name: Commit and Push Synced Changes
         shell: bash
