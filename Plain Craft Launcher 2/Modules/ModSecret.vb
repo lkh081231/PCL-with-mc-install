@@ -19,7 +19,7 @@ Friend Module ModSecret
 
 #Region "网络鉴权"
 
-    Public Const HasDeveloperKey As Boolean = False
+    Public Const HasDeveloperKey As Boolean = True
 
     Friend Function SecretCdnSign(UrlWithMark As String) As String
         '未配置本地 API Key 时，将 CurseForge API 请求转发至代理
