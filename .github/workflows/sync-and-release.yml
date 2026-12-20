@@ -324,6 +324,36 @@ jobs:
           name: PCL2-Release-${{ steps.check_release.outputs.version }}
           path: ${{ steps.package.outputs.zip_name }}
 
+      - name: Prepare Release Notes
+        if: steps.check_release.outputs.should_build == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check_release.outputs.version }}
+          ZIP_NAME: ${{ steps.package.outputs.zip_name }}
+        run: |
+          # 复制上游同版本 Release 的说明（上游 tag 即版本号，如 2.99.2.0），取不到时只用原本的说明，不影响发布
+          if gh release view "$VERSION" --repo Meloong-Git/PCL --json body --jq .body > upstream_notes.md 2>/dev/null && [ -s upstream_notes.md ]; then
+            # 在 @用户名 的 @ 后插入零宽空格，避免 fork 的 Release 重复 @ 上游贡献者
+            ZWSP=$'\xe2\x80\x8b'
+            sed -i -E "s/(^|[[:space:]([])@([A-Za-z0-9])/\1@${ZWSP}\2/g" upstream_notes.md
+            echo "已获取上游 $VERSION 的 Release 说明。"
+          else
+            : > upstream_notes.md
+            echo "::notice::上游没有 $VERSION 的 Release 说明，本次只使用原本的说明。"
+          fi
+
+          {
+            if [ -s upstream_notes.md ]; then
+              cat upstream_notes.md
+              printf '\n\n---\n\n'
+            fi
+            printf '%s\n' '自动同步上游 [Meloong-Git/PCL](https://github.com/Meloong-Git/PCL) 并解除 MC 下载限制。'
+            printf '%s\n' '已支持 CurseForge 资源检索与下载（本次发布前已自动验证代理可用）。'
+            printf '解压 `%s` 即可直接运行 `Plain Craft Launcher 2.exe`。\n' "$ZIP_NAME"
+          } > release_notes.md
+          rm -f upstream_notes.md
+
       - name: Publish to GitHub Releases
         if: steps.check_release.outputs.should_build == 'true'
         uses: softprops/action-gh-release@v2
@@ -331,10 +361,7 @@ jobs:
           tag_name: ${{ steps.check_release.outputs.tag }}
           name: ${{ steps.check_release.outputs.title }}
           prerelease: ${{ steps.check_release.outputs.prerelease == 'true' }}
-          body: |
-            自动同步上游 [Meloong-Git/PCL](https://github.com/Meloong-Git/PCL) 并解除 MC 下载限制。
-            已支持 CurseForge 资源检索与下载（本次发布前已自动验证代理可用）。
-            解压 `${{ steps.package.outputs.zip_name }}` 即可直接运行 `Plain Craft Launcher 2.exe`。
+          body_path: release_notes.md
           files: |
             ${{ steps.package.outputs.zip_name }}
           generate_release_notes: false
